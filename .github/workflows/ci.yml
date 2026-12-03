@@ -29,7 +29,7 @@ jobs:
       - id: get
         name: Get repositories information
         run: |
-          TIME="$(curl https://api.github.com/repos/${SCRIPT_REPO}/actions/runs/${GITHUB_RUN_ID} | jq -r .created_at)"
+          TIME="$(curl -sL https://api.github.com/repos/${SCRIPT_REPO}/actions/runs/${GITHUB_RUN_ID} | jq -r .created_at)"
           TAG="ci-$(date -d "${TIME}" -u +'%Y%m%d-%H%M%S-%Z')"
 
           SCRIPT_SHA=$(curl -sL https://api.github.com/repos/${SCRIPT_REPO}/commits/${SCRIPT_REF} | jq -r .sha)
@@ -146,13 +146,6 @@ jobs:
           name: debs-${{ matrix.BRANCH }}
           path: output/debs/*
 
-      - name: Upload to release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ env.TAG }}
-          files: |
-            output/debs/*
-
   build:
     name: Build ${{ matrix.RELEASE }}-${{ matrix.BRANCH }}-${{ matrix.TYPE }}
     needs: [ prepare, build-debs ]
@@ -208,16 +201,16 @@ jobs:
 
       - name: Install Dependents
         run: |
-          sudo apt install img2simg
+          sudo apt install -y img2simg
 
           ver="v0.3.1"
-          curl -L -o ./AmlImg https://github.com/hzyitc/AmlImg/releases/download/$ver/AmlImg_${ver}_linux_amd64
+          curl -sSL -o ./AmlImg https://github.com/hzyitc/AmlImg/releases/download/$ver/AmlImg_${ver}_linux_amd64
           chmod +x ./AmlImg
 
       - name: Download and unpack the latest u-boot
         run: |
           echo "::group::Download"
-          curl -L -o ./uboot.img https://github.com/${UBOOT_REPO}/releases/download/${UBOOT_TAG}/${UBOOT_BURNIMG}
+          curl -sSL -o ./uboot.img https://github.com/${UBOOT_REPO}/releases/download/${UBOOT_TAG}/${UBOOT_BURNIMG}
           echo "::endgroup::"
 
           echo "::group::Unpack"
@@ -249,18 +242,25 @@ jobs:
           burnimg=${prefix}.burn.img
           ./AmlImg pack $burnimg burn/
 
-      - name: Hash and compress images
+      - name: Hash and compress burn image
         run: |
-          for f in output/images/*.img; do
-            sha256sum "$f" | tee -a sha256sum
+          # Only the burn image is published; drop the raw image and its metadata
+          find output/images -maxdepth 1 -name '*.img' ! -name '*.burn.img' -delete
+          rm -f output/images/*.img.txt
+
+          for f in output/images/*.burn.img; do
             xz --threads=0 --compress "$f"
           done
+
+          (cd output/images && sha256sum *.burn.img.xz) | tee sha256sum
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.RELEASE }}-${{ matrix.BRANCH }}-${{ matrix.TYPE }}
-          path: output/images/*
+          path: |
+            output/images/*.burn.img.xz
+            sha256sum
 
       - name: Generate release informations
         run: |
@@ -275,4 +275,4 @@ jobs:
           append_body: true
           body_path: Release.md
           files: |
-            output/images/*
+            output/images/*.burn.img.xz
